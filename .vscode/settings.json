@@ -2,5 +2,10 @@
   "python.defaultInterpreterPath": "${workspaceFolder}/api/venv",
   "python.analysis.extraPaths": [
     "./api/venv/lib/python3.14/site-packages"
-  ]
+  ],
+  "[vue][html][typescript][javascript][css]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true,
+    "editor.wordWrap": "off"
+  }
 }
