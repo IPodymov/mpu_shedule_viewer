@@ -50,6 +50,7 @@ function showExample() {
 
 label {
   display: grid;
+  min-width: 0;
   gap: 0.35rem;
   font-weight: 600;
 }

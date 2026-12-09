@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { fetchSchedule, type Schedule } from './api/schedule'
+import MobileAccessQr from './components/MobileAccessQr.vue'
 import ScheduleFilters from './components/ScheduleFilters.vue'
 import ScheduleResults from './components/ScheduleResults.vue'
 
@@ -32,8 +33,11 @@ async function loadSchedule(group: string, date: string) {
 <template>
   <main>
     <header>
-      <p class="campus">Ивантеевский филиал Московского Политеха</p>
-      <h1>Расписание занятий</h1>
+      <div>
+        <p class="campus">Ивантеевский филиал Московского Политеха</p>
+        <h1>Расписание занятий</h1>
+      </div>
+      <MobileAccessQr />
     </header>
 
     <ScheduleFilters :loading="loading" @search="loadSchedule" />
@@ -54,6 +58,10 @@ main {
 }
 
 header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.5rem;
   margin-bottom: 1.5rem;
 }
 .campus {
