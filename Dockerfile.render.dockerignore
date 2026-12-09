@@ -1,0 +1,10 @@
+.git
+.ruff_cache
+.vscode
+api/.venv
+api/venv
+api/data
+api/**/__pycache__
+web/node_modules
+web/dist
+web/.vscode

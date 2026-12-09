@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: mpu-schedule-viewer
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.render
+    healthCheckPath: /api/health
