@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
+import { fetchGroups, type GroupOption } from '../api/schedule'
 
 defineProps<{ loading: boolean }>()
 const emit = defineEmits<{ search: [group: string, date: string] }>()
@@ -7,11 +8,32 @@ const emit = defineEmits<{ search: [group: string, date: string] }>()
 const today = new Date()
 const localDate = new Date(today.getTime() - today.getTimezoneOffset() * 60_000)
 const group = ref('')
+const groups = ref<GroupOption[]>([])
+const loadingGroups = ref(true)
+
+onMounted(async () => {
+  try {
+    groups.value = await fetchGroups()
+    if (group.value && !groups.value.some((option) => option.group === group.value)) {
+      group.value = ''
+    }
+  } catch {
+    // The form also accepts manual entry when the catalog is unavailable.
+  } finally {
+    loadingGroups.value = false
+  }
+})
 const day = ref(localDate.toISOString().slice(0, 10))
 
+function suggestDate() {
+  const selected = groups.value.find((option) => option.group === group.value)
+  if (selected) day.value = selected.suggested_date
+}
+
 function showExample() {
-  group.value = '261-12'
-  day.value = '2026-09-28'
+  const example = groups.value.find((option) => option.group === '261-12') ?? groups.value[0]
+  group.value = example?.group ?? '261-12'
+  day.value = example?.suggested_date ?? '2026-09-28'
   emit('search', group.value, day.value)
 }
 </script>
@@ -21,7 +43,11 @@ function showExample() {
     <div class="fields">
       <label>
         Группа
-        <input v-model="group" required placeholder="261-12" :disabled="loading" />
+        <select v-if="groups.length" v-model="group" required :disabled="loading" @change="suggestDate">
+          <option value="" disabled>Выберите группу</option>
+          <option v-for="option in groups" :key="option.group" :value="option.group">{{ option.group }}</option>
+        </select>
+        <input v-else v-model="group" required placeholder="261-12" :disabled="loading" />
       </label>
       <label>
         Дата
@@ -29,6 +55,8 @@ function showExample() {
       </label>
       <button type="submit" :disabled="loading">Показать</button>
     </div>
+    <small v-if="loadingGroups" role="status">Загружаем список групп…</small>
+    <small v-else-if="!groups.length">Список недоступен. Можно ввести номер группы.</small>
     <button class="example" type="button" :disabled="loading" @click="showExample">Открыть пример расписания</button>
   </form>
 </template>
@@ -56,6 +84,7 @@ label {
 }
 
 input,
+select,
 button {
   box-sizing: border-box;
   min-height: 2.75rem;
@@ -64,11 +93,19 @@ button {
   font: inherit;
 }
 
-input {
+input,
+select {
   width: 100%;
   min-width: 0;
   border: 1px solid #899aac;
   color: inherit;
+}
+
+small {
+  display: block;
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-weight: 400;
 }
 
 button {

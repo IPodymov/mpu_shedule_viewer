@@ -1,11 +1,13 @@
 import argparse
 import json
 import os
-from datetime import date
+from collections import defaultdict
+from datetime import date, datetime
 from http.client import HTTPException
 from pathlib import Path
 from threading import Lock
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 import uvicorn
 from fastapi import FastAPI, Query
@@ -18,7 +20,7 @@ def create_app(schedule_path, *, offline=False):
     lock = Lock()
     snapshot = None
 
-    def load_schedule():
+    def load_schedule(*, refresh=True):
         nonlocal snapshot
         with lock:
             if snapshot is None or offline:
@@ -28,6 +30,8 @@ def create_app(schedule_path, *, offline=False):
                     snapshot = None
             if offline:
                 return snapshot, "offline"
+            if snapshot is not None and not refresh:
+                return snapshot, "cached"
             try:
                 current = refresh_schedule(schedule_path, snapshot)
             except (OSError, HTTPException, ValueError):
@@ -40,6 +44,30 @@ def create_app(schedule_path, *, offline=False):
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    @app.get("/api/groups")
+    def groups():
+        current, _ = load_schedule(refresh=False)
+        if current is None:
+            return JSONResponse({"error": "Список групп недоступен"}, status_code=503)
+
+        today = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
+        dates_by_group = defaultdict(set)
+        for week in current["weeks"]:
+            if week["status"] == "published":
+                for lesson in week["lessons"]:
+                    dates_by_group[lesson["group"]].add(lesson["date"])
+
+        options = [
+            {
+                "group": group,
+                "suggested_date": min(
+                    (day for day in dates if day >= today), default=max(dates)
+                ),
+            }
+            for group, dates in sorted(dates_by_group.items())
+        ]
+        return JSONResponse({"groups": options}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/schedule")
     def schedule(

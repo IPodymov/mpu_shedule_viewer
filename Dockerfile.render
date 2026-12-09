@@ -11,5 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY api/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY api/import_schedule.py api/server.py api/render_app.py ./
+COPY api/fixtures/ ./fixtures/
+RUN timeout 90s python import_schedule.py || test -s data/schedule.json || python import_schedule.py --local fixtures
 COPY --from=web-build /web/dist/ ./static/
 CMD ["sh", "-c", "exec uvicorn render_app:app --host 0.0.0.0 --port \"${PORT:-10000}\""]

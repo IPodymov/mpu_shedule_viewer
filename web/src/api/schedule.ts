@@ -19,3 +19,15 @@ export async function fetchSchedule(group: string, date: string): Promise<Schedu
   if (!response.ok) throw new Error('Расписание сейчас недоступно.')
   return response.json()
 }
+
+export interface GroupOption {
+  group: string
+  suggested_date: string
+}
+
+export async function fetchGroups(): Promise<GroupOption[]> {
+  const response = await fetch('/api/groups')
+  if (!response.ok) throw new Error('Список групп недоступен.')
+  const catalog: { groups: GroupOption[] } = await response.json()
+  return catalog.groups
+}

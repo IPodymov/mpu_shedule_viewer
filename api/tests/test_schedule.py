@@ -29,6 +29,19 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         return response.json()["lessons"]
 
+    def test_group_catalog_uses_published_lessons(self):
+        with TestClient(self.app) as client:
+            response = client.get("/api/groups")
+        self.assertEqual(response.status_code, 200)
+        groups = {
+            option["group"]: option["suggested_date"]
+            for option in response.json()["groups"]
+        }
+        self.assertIn("261-31/81", groups)
+        self.assertNotIn("261-31", groups)
+        self.assertTrue(self.schedule("261-12", groups["261-12"]))
+        self.assertLess(groups["261-12"], "2026-11-16")
+
     def test_exact_column_and_empty_cell_on_first_page(self):
         day = "2026-09-28"
         first_group = self.schedule("261-11", day)
