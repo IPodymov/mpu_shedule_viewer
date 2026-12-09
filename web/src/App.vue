@@ -23,6 +23,9 @@ const day = ref(localDate.toISOString().slice(0, 10))
 const schedule = ref<Schedule>()
 const error = ref('')
 const loading = ref(false)
+const dateFormat = new Intl.DateTimeFormat('ru-RU', {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+})
 
 const freshnessMessages = {
   fresh: '',
@@ -31,7 +34,14 @@ const freshnessMessages = {
   offline: 'Показано расписание из локального снимка.',
 }
 
+function showExample() {
+  group.value = '261-12'
+  day.value = '2026-09-28'
+  void loadSchedule()
+}
+
 async function loadSchedule() {
+  if (loading.value) return
   const name = group.value.trim()
   if (!name || !day.value) {
     error.value = 'Укажите группу и дату.'
@@ -59,35 +69,56 @@ async function loadSchedule() {
 
 <template>
   <main>
-    <h1>Расписание занятий</h1>
-    <form @submit.prevent="loadSchedule">
-      <label>
-        Группа
-        <input v-model="group" required placeholder="261-12" />
-      </label>
-      <label>
-        Дата
-        <input v-model="day" type="date" required />
-      </label>
-      <button :disabled="loading">{{ loading ? 'Загрузка…' : 'Показать' }}</button>
+    <header>
+      <p class="campus">Ивантеевский филиал Московского Политеха</p>
+      <h1>Расписание занятий</h1>
+    </header>
+
+    <form class="filters" @submit.prevent="loadSchedule">
+      <div class="fields">
+        <label>
+          Группа
+          <input v-model="group" required placeholder="261-12" :disabled="loading" />
+        </label>
+        <label>
+          Дата
+          <input v-model="day" type="date" required :disabled="loading" />
+        </label>
+        <button type="submit" :disabled="loading">Показать</button>
+      </div>
+      <button class="example" type="button" :disabled="loading" @click="showExample">
+        Открыть пример расписания
+      </button>
     </form>
 
-    <p v-if="error" role="alert">{{ error }}</p>
-    <section v-if="schedule" aria-live="polite">
-      <h2>{{ schedule.group }} · {{ new Date(schedule.date + 'T00:00:00').toLocaleDateString('ru-RU') }}</h2>
-      <p v-if="freshnessMessages[schedule.freshness]">{{ freshnessMessages[schedule.freshness] }}</p>
-      <p v-if="!schedule.lessons.length">
-        {{ schedule.freshness === 'partial' ? 'Занятия на эту дату не удалось подтвердить.' : 'На эту дату занятий в расписании нет.' }}
-      </p>
-      <ul v-else>
-        <li v-for="(lesson, index) in schedule.lessons" :key="index">
-          <span class="time">{{ lesson.start }}–{{ lesson.end }}</span>
-          <div>
-            <strong>{{ lesson.subject }}</strong>
-            <div class="details">Кабинет {{ lesson.room }}<span v-if="lesson.subgroup"> · Подгруппа {{ lesson.subgroup }}</span></div>
-          </div>
-        </li>
-      </ul>
-    </section>
+    <div aria-live="polite">
+      <p v-if="loading" class="notice" role="status">Загружаем расписание…</p>
+      <p v-else-if="error" class="notice error" role="alert">{{ error }}</p>
+      <section v-else-if="schedule" aria-labelledby="schedule-heading">
+        <div class="date-heading">
+          <h2 id="schedule-heading">Группа {{ schedule.group }}</h2>
+          <time :datetime="schedule.date">
+            {{ dateFormat.format(new Date(schedule.date + 'T00:00:00')) }}
+          </time>
+        </div>
+        <p v-if="freshnessMessages[schedule.freshness]" class="notice">
+          {{ freshnessMessages[schedule.freshness] }}
+        </p>
+        <p v-if="!schedule.lessons.length" class="empty">
+          {{ schedule.freshness === 'partial' ? 'Занятия на эту дату не удалось подтвердить.' : 'В расписании на эту дату занятий нет.' }}
+        </p>
+        <ul v-else class="lessons">
+          <li v-for="(lesson, index) in schedule.lessons" :key="index">
+            <span class="time">{{ lesson.start }}–{{ lesson.end }}</span>
+            <div class="lesson">
+              <strong>{{ lesson.subject }}</strong>
+              <div class="details">
+                Кабинет {{ lesson.room }}<span v-if="lesson.subgroup"> · Подгруппа {{ lesson.subgroup }}</span>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </section>
+    </div>
   </main>
 </template>
