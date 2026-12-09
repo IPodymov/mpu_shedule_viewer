@@ -1,0 +1,6 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/api/venv",
+  "python.analysis.extraPaths": [
+    "./api/venv/lib/python3.14/site-packages"
+  ]
+}

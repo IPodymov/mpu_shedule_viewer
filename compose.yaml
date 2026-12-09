@@ -1,0 +1,22 @@
+services:
+  api:
+    build: ./api
+    environment:
+      SCHEDULE_OFFLINE: "${SCHEDULE_OFFLINE:-0}"
+    volumes:
+      - schedule_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  web:
+    build: ./web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+
+volumes:
+  schedule_data:
