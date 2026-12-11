@@ -10,7 +10,7 @@ export interface Schedule {
   group: string
   date: string
   lessons: Lesson[]
-  freshness: 'fresh' | 'partial' | 'stale' | 'offline'
+  freshness: 'fresh' | 'cached' | 'partial' | 'stale' | 'offline'
 }
 
 export async function fetchSchedule(group: string, date: string): Promise<Schedule> {

@@ -2,11 +2,12 @@ import unittest
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from import_schedule import SOURCE, run, split_lesson
-from server import create_app
+from server import REFRESH_INTERVAL, RETRY_INTERVAL, create_app
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -80,7 +81,7 @@ class ScheduleTest(unittest.TestCase):
         lesson = week["lessons"][0]
         self.assertEqual(self.schedule(lesson["group"], lesson["date"]), [])
 
-    def test_online_requests_refresh_and_report_source_failure(self):
+    def test_online_refresh_uses_snapshot_while_source_is_checked(self):
         html = (FIXTURES / "index.html").read_bytes()
         updated_html = html.replace(b"28.09-03.10.2026", b"28.09-03.10.2025")
 
@@ -104,12 +105,53 @@ class ScheduleTest(unittest.TestCase):
                 SOURCE + "5.1.pdf": (FIXTURES / "5.1.pdf").read_bytes(),
                 SOURCE + "12.1.pdf": (FIXTURES / "12.1.pdf").read_bytes(),
             }
-            with patch("import_schedule.fetch", side_effect=source) as fetch:
+            now = 0
+            started = Event()
+            release = Event()
+            threads = []
+
+            def create_thread(**kwargs):
+                thread = Thread(**kwargs)
+                threads.append(thread)
+                return thread
+
+            def finish_refresh():
+                threads[-1].join(timeout=5)
+                self.assertFalse(threads[-1].is_alive())
+
+            with (
+                patch("server.monotonic", side_effect=lambda: now),
+                patch("server.Thread", side_effect=create_thread),
+                patch("import_schedule.fetch", side_effect=source) as fetch,
+            ):
                 first = request()
                 self.assertEqual(first["freshness"], "fresh")
                 self.assertEqual(first["lessons"][0]["subject"], "География")
+                self.assertEqual(request(), first)
+                self.assertEqual(fetch.call_count, 3)
 
                 pages[SOURCE] = updated_html
+                now += REFRESH_INTERVAL
+
+                def blocked_source(url):
+                    if url == SOURCE:
+                        started.set()
+                        if not release.wait(timeout=5):
+                            raise OSError("Timed out waiting to release source")
+                    return source(url)
+
+                fetch.side_effect = blocked_source
+                try:
+                    self.assertEqual(request(), first)
+                    self.assertTrue(started.wait(timeout=5))
+                    with TestClient(app) as client:
+                        self.assertEqual(client.get("/api/groups").status_code, 200)
+                    self.assertEqual(request(), first)
+                    self.assertEqual(len(threads), 2)
+                finally:
+                    release.set()
+                    finish_refresh()
+
                 second = request()
                 self.assertEqual(second["freshness"], "fresh")
                 self.assertEqual(second["lessons"], [])
@@ -123,15 +165,22 @@ class ScheduleTest(unittest.TestCase):
                         raise OSError("PDF unavailable")
                     return source(url)
 
+                now += REFRESH_INTERVAL
                 fetch.side_effect = partially_available
+                self.assertEqual(request(), second)
+                finish_refresh()
                 partial = request()
                 self.assertEqual(partial["freshness"], "partial")
                 self.assertEqual(partial["lessons"][0]["subject"], "География")
 
+                now += RETRY_INTERVAL
                 fetch.side_effect = OSError("Site unavailable")
+                self.assertEqual(request(), partial)
+                finish_refresh()
                 stale = request()
                 self.assertEqual(stale["freshness"], "stale")
                 self.assertEqual(stale["lessons"], [])
+                self.assertEqual(fetch.call_count, 10)
 
     def test_subgroups_and_ambiguous_cells(self):
         lessons = split_lesson(

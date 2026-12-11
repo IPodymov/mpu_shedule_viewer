@@ -13,6 +13,7 @@ const dateFormat = new Intl.DateTimeFormat('ru-RU', {
 
 const freshnessMessages: Record<Schedule['freshness'], string> = {
   fresh: '',
+  cached: 'Показан сохранённый снимок. Проверяем обновления.',
   partial: 'Часть расписания сейчас недоступна.',
   stale: 'Сайт недоступен. Показан последний сохранённый результат.',
   offline: 'Показано расписание из локального снимка.',

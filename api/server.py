@@ -1,11 +1,13 @@
 import argparse
 import json
 import os
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import date, datetime
 from http.client import HTTPException
 from pathlib import Path
-from threading import Lock
+from threading import Condition, Thread
+from time import monotonic
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -15,31 +17,107 @@ from fastapi.responses import JSONResponse
 from import_schedule import DEFAULT_OUTPUT, refresh_schedule, run
 
 
+REFRESH_INTERVAL = 300
+RETRY_INTERVAL = 30
+
+
+class ScheduleIndex:
+    def __init__(self, snapshot):
+        self.lessons = defaultdict(list)
+        dates = defaultdict(set)
+        for week in snapshot["weeks"]:
+            if week["status"] == "published":
+                for lesson in week["lessons"]:
+                    group, day = lesson["group"], lesson["date"]
+                    self.lessons[group, day].append(lesson)
+                    dates[group].add(day)
+
+        for lessons in self.lessons.values():
+            lessons.sort(
+                key=lambda lesson: (
+                    lesson["start"],
+                    lesson["end"],
+                    lesson["subgroup"] or 0,
+                )
+            )
+        self.dates_by_group = [
+            (group, sorted(days)) for group, days in sorted(dates.items())
+        ]
+
+    def groups(self, today):
+        return [
+            {
+                "group": group,
+                "suggested_date": days[min(bisect_left(days, today), len(days) - 1)],
+            }
+            for group, days in self.dates_by_group
+        ]
+
+
 def create_app(schedule_path, *, offline=False):
     app = FastAPI(title="Расписание занятий")
-    lock = Lock()
+    condition = Condition()
     snapshot = None
+    saved_index = None
+    current_index = None
+    freshness = "offline" if offline else "cached"
+    file_version = None
+    refreshing = False
+    next_refresh = 0
 
-    def load_schedule(*, refresh=True):
-        nonlocal snapshot
-        with lock:
-            if snapshot is None or offline:
-                try:
-                    snapshot = json.loads(schedule_path.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    snapshot = None
+    def load_saved_schedule():
+        nonlocal snapshot, saved_index, current_index, file_version
+        try:
+            stat = schedule_path.stat()
+            version = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            if version == file_version:
+                return
+            data = json.loads(schedule_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data, version = None, None
+        snapshot = data
+        saved_index = current_index = ScheduleIndex(data) if data is not None else None
+        file_version = version
+
+    def update_schedule():
+        nonlocal snapshot, saved_index, current_index, freshness, refreshing, next_refresh
+        index = saved_index
+        result = "stale"
+        try:
+            current = refresh_schedule(schedule_path, snapshot)
+            index = saved_index if current == snapshot else ScheduleIndex(current)
+            result = (
+                "partial"
+                if any(week["status"] == "error" for week in current["weeks"])
+                else "fresh"
+            )
+        except (OSError, HTTPException, ValueError):
+            pass
+        finally:
+            with condition:
+                if result == "fresh":
+                    snapshot, saved_index = current, index
+                current_index = index
+                freshness = result
+                interval = REFRESH_INTERVAL if result == "fresh" else RETRY_INTERVAL
+                next_refresh = monotonic() + interval
+                refreshing = False
+                condition.notify_all()
+
+    def load_schedule():
+        nonlocal refreshing
+        with condition:
             if offline:
-                return snapshot, "offline"
-            if snapshot is not None and not refresh:
-                return snapshot, "cached"
-            try:
-                current = refresh_schedule(schedule_path, snapshot)
-            except (OSError, HTTPException, ValueError):
-                return snapshot, "stale"
-            if any(week["status"] == "error" for week in current["weeks"]):
-                return current, "partial"
-            snapshot = current
-            return snapshot, "fresh"
+                load_saved_schedule()
+                return current_index, freshness
+            if not refreshing and monotonic() >= next_refresh:
+                if current_index is None:
+                    load_saved_schedule()
+                refreshing = True
+                Thread(target=update_schedule, daemon=True).start()
+            if current_index is None and refreshing:
+                condition.wait_for(lambda: not refreshing)
+            return current_index, freshness
 
     @app.get("/api/health")
     def health():
@@ -47,27 +125,14 @@ def create_app(schedule_path, *, offline=False):
 
     @app.get("/api/groups")
     def groups():
-        current, _ = load_schedule(refresh=False)
-        if current is None:
+        index, _ = load_schedule()
+        if index is None:
             return JSONResponse({"error": "Список групп недоступен"}, status_code=503)
 
         today = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
-        dates_by_group = defaultdict(set)
-        for week in current["weeks"]:
-            if week["status"] == "published":
-                for lesson in week["lessons"]:
-                    dates_by_group[lesson["group"]].add(lesson["date"])
-
-        options = [
-            {
-                "group": group,
-                "suggested_date": min(
-                    (day for day in dates if day >= today), default=max(dates)
-                ),
-            }
-            for group, dates in sorted(dates_by_group.items())
-        ]
-        return JSONResponse({"groups": options}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(
+            {"groups": index.groups(today)}, headers={"Cache-Control": "no-store"}
+        )
 
     @app.get("/api/schedule")
     def schedule(
@@ -92,27 +157,17 @@ def schedule_response(load_schedule, groups, dates):
     except ValueError:
         return 400, {"error": "Укажите group и date в формате YYYY-MM-DD"}
 
-    snapshot, freshness = load_schedule()
-    if snapshot is None:
+    index, freshness = load_schedule()
+    if index is None:
         return 503, {
             "error": "Расписание недоступно",
             "freshness": freshness,
         }
     group = groups[0]
-    lessons = [
-        lesson
-        for week in snapshot["weeks"]
-        if week["status"] == "published"
-        for lesson in week["lessons"]
-        if lesson["group"] == group and lesson["date"] == day
-    ]
-    lessons.sort(
-        key=lambda lesson: (lesson["start"], lesson["end"], lesson["subgroup"] or 0)
-    )
     return 200, {
         "group": group,
         "date": day,
-        "lessons": lessons,
+        "lessons": index.lessons.get((group, day), []),
         "freshness": freshness,
     }
 
